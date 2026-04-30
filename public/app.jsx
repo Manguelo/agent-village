@@ -22,6 +22,8 @@ function App() {
   const [pinned, setPinned] = useState(null);
   const [connected, setConnected] = useState(false);
   const [dayPhase, setDayPhase] = useState(dayPhaseForNow());
+  const [leaderboard, setLeaderboard] = useState({ mostAgents: [], longestRunning: [] });
+  const [hub, setHub] = useState(null);
   const [, forceTick] = useState(0);
 
   useEffect(() => {
@@ -29,8 +31,14 @@ function App() {
     es.onopen = () => setConnected(true);
     es.onmessage = (ev) => {
       try {
-        const sessions = JSON.parse(ev.data);
-        window.AgentSim.reconcile(worldRef.current, sessions);
+        const payload = JSON.parse(ev.data);
+        if (!payload || payload.version !== 1) {
+          console.warn('agent-village: unknown payload version', payload && payload.version);
+          return;
+        }
+        window.AgentSim.reconcile(worldRef.current, payload.sessions || []);
+        if (payload.leaderboard) setLeaderboard(payload.leaderboard);
+        if (payload.hub) setHub(payload.hub);
         forceTick(x => x + 1);
       } catch (e) { console.error('parse', e); }
     };
@@ -47,7 +55,12 @@ function App() {
   const onClick = useCallback((agent, modKey) => {
     if (!agent) { setPinned(null); return; }
     if (modKey) {
-      window.AgentUI.postFocus(agent.pid);
+      if (agent.isRemote) {
+        console.warn('focus is local-only; this agent is on', agent.hostname);
+        setPinned(agent);
+      } else {
+        window.AgentUI.postFocus(agent.pid);
+      }
     } else {
       setPinned(agent);
     }
@@ -67,7 +80,8 @@ function App() {
         onClick={onClick}
         dayPhase={dayPhase}
       />
-      <window.AgentUI.StatusBar world={worldRef.current} dayPhase={dayPhase} connected={connected} />
+      <window.AgentUI.StatusBar world={worldRef.current} dayPhase={dayPhase} connected={connected} hub={hub} />
+      <window.AgentUI.Leaderboard leaderboard={leaderboard} hub={hub} />
       {hover.agent && !pinned && (
         <window.AgentUI.HoverTooltip agent={hover.agent} x={hover.x} y={hover.y} />
       )}

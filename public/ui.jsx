@@ -11,6 +11,12 @@ function fmtAgo(ts) {
   return `${Math.floor(d / 86400)}d`;
 }
 
+function basename(p) {
+  if (!p) return '';
+  const parts = p.split('/').filter(Boolean);
+  return parts[parts.length - 1] || '/';
+}
+
 const STATUS_LABEL = {
   working: 'BUSY',
   idle: 'IDLE',
@@ -279,12 +285,14 @@ function HoverTooltip({ agent, x, y }) {
   if (!agent) return null;
   const px = Math.min(x + 16, window.innerWidth - 280);
   const py = Math.min(y + 16, window.innerHeight - 220);
+  const who = agent.username && agent.hostname ? `${agent.username}@${agent.hostname}` : null;
   return (
     <div className="tooltip" style={{ left: px, top: py }}>
       <div className="tooltip-row">
         <div className="thumb"><img src={agent.thumbnail} alt="" /></div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="tooltip-name">{agent.name}</div>
+          {who && <div className="tooltip-who">{who}</div>}
           <div className="tooltip-path">{agent.path}</div>
         </div>
       </div>
@@ -292,9 +300,10 @@ function HoverTooltip({ agent, x, y }) {
         <span className="tag tag-model">{agent.model}</span>
         <span className="tag" style={{ background: STATUS_BG[agent.status] }}>{STATUS_LABEL[agent.status] || agent.status}</span>
         {agent.terminalApp && <span className="tag tag-model">{agent.terminalApp}</span>}
+        {agent.isRemote && <span className="tag tag-remote">REMOTE</span>}
       </div>
       <div className="tooltip-task">{agent.lastPrompt || agent.taskText || '(no prompt yet)'}</div>
-      <div className="tooltip-hint">click to pin · shift+click to focus terminal</div>
+      <div className="tooltip-hint">{agent.isRemote ? 'click to pin · focus is local-only' : 'click to pin · shift+click to focus terminal'}</div>
     </div>
   );
 }
@@ -326,9 +335,19 @@ function SidePanel({ agent, onClose, world }) {
         <div><span className="stat-k">UPTIME</span><span className="stat-v">{fmtAgo(live.spawnedAt)}</span></div>
         <div><span className="stat-k">PID</span><span className="stat-v">{live.pid}</span></div>
         <div><span className="stat-k">TERMINAL</span><span className="stat-v" title={live.terminalApp || ''}>{live.terminalApp || '—'}</span></div>
+        <div><span className="stat-k">USER</span><span className="stat-v" title={live.username || ''}>{live.username || '—'}</span></div>
+        <div><span className="stat-k">HOST</span><span className="stat-v" title={live.hostname || ''}>{live.hostname || '—'}</span></div>
+        <div><span className="stat-k">SCOPE</span><span className="stat-v">{live.isRemote ? 'remote' : 'local'}</span></div>
       </div>
       <div className="side-actions">
-        <button className="side-btn" disabled={!live.pid} onClick={() => postFocus(live.pid)}>Focus terminal</button>
+        <button
+          className="side-btn"
+          disabled={!live.pid || live.isRemote}
+          title={live.isRemote ? 'Focus is only available for local agents' : ''}
+          onClick={() => postFocus(live.pid)}
+        >
+          Focus terminal
+        </button>
       </div>
       <div className="side-section-h">CURRENT</div>
       <div className="side-current">{live.lastPrompt || live.taskText || '(no prompt yet)'}</div>
@@ -345,13 +364,19 @@ function SidePanel({ agent, onClose, world }) {
   );
 }
 
-function StatusBar({ world, dayPhase, connected }) {
+function StatusBar({ world, dayPhase, connected, hub }) {
   const [, force] = useState(0);
   useEffect(() => {
     const id = setInterval(() => force(x => x + 1), 1000);
     return () => clearInterval(id);
   }, []);
   const counts = world.agents.reduce((acc, a) => { acc[a.status] = (acc[a.status] || 0) + 1; return acc; }, {});
+  const hosts = new Set();
+  const users = new Set();
+  for (const a of world.agents) {
+    if (a.hostname) hosts.add(a.hostname);
+    if (a.username) users.add(a.username);
+  }
   const phaseLabel = dayPhase < 0.4 ? 'day' : dayPhase < 0.6 ? 'sunset' : dayPhase < 0.85 ? 'evening' : 'night';
   return (
     <div className="status-bar">
@@ -364,12 +389,74 @@ function StatusBar({ world, dayPhase, connected }) {
         <span style={{ color: STATUS_BG.working }}>● {counts.working || 0} busy</span>
         <span style={{ color: STATUS_BG.coffee }}>● {(counts.coffee || 0) + (counts.idle || 0)} idle</span>
         {(counts.walking || 0) > 0 && <span style={{ color: STATUS_BG.walking }}>● {counts.walking} moving</span>}
+        {hosts.size > 0 && (
+          <>
+            <span className="sep" />
+            <span>{hosts.size} {hosts.size === 1 ? 'host' : 'hosts'} · {users.size} {users.size === 1 ? 'user' : 'users'}</span>
+          </>
+        )}
       </div>
       <div className="status-bar-r">
+        {hub && hub.mode && hub.mode !== 'local' && <span className="hub-tag">{hub.mode}</span>}
         <span>{phaseLabel}</span>
       </div>
     </div>
   );
 }
 
-window.AgentUI = { WorldCanvas, HoverTooltip, SidePanel, StatusBar, postFocus };
+function Leaderboard({ leaderboard, hub }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [, force] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => force(x => x + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const most = (leaderboard && leaderboard.mostAgents) || [];
+  const longest = (leaderboard && leaderboard.longestRunning) || [];
+  if (most.length === 0 && longest.length === 0) return null;
+  const meUser = hub && hub.username;
+
+  if (collapsed) {
+    return (
+      <button className="leaderboard-pill" onClick={() => setCollapsed(false)} title="Show leaderboard">
+        leaderboard
+      </button>
+    );
+  }
+  return (
+    <div className="leaderboard">
+      <div className="lb-head">
+        <span className="lb-title">leaderboard</span>
+        <button className="lb-collapse" onClick={() => setCollapsed(true)} aria-label="hide">–</button>
+      </div>
+      {most.length > 0 && (
+        <div className="lb-section">
+          <div className="lb-section-h lb-h-gold">Most agents</div>
+          {most.map((row, i) => (
+            <div key={`m-${i}`} className={`lb-row ${row.username === meUser ? 'lb-row-me' : ''}`}>
+              <span className="lb-rank">{i + 1}</span>
+              <span className="lb-user" title={row.hostnames.join(', ')}>{row.username}</span>
+              <span className="lb-hosts">{row.hostnames.slice(0, 3).join(' · ')}{row.hostnames.length > 3 ? ` +${row.hostnames.length - 3}` : ''}</span>
+              <span className="lb-num">{row.count}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {longest.length > 0 && (
+        <div className="lb-section">
+          <div className="lb-section-h lb-h-leaf">Longest running</div>
+          {longest.map((row, i) => (
+            <div key={`l-${i}`} className={`lb-row ${row.username === meUser ? 'lb-row-me' : ''}`}>
+              <span className="lb-rank">{i + 1}</span>
+              <span className="lb-user" title={`${row.username}@${row.hostname}`}>{row.username}</span>
+              <span className="lb-hosts" title={row.cwd}>{basename(row.cwd) || row.kind}</span>
+              <span className="lb-num lb-dur">{fmtAgo(row.startedAt)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+window.AgentUI = { WorldCanvas, HoverTooltip, SidePanel, StatusBar, Leaderboard, postFocus };

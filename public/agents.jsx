@@ -45,9 +45,11 @@
   }
 
   function buildAgent(session, deskIdx) {
+    const globalId = session.globalId || session.sessionId;
     const name = basename(session.cwd) || session.sessionId.slice(0, 8);
     return {
-      id: session.sessionId,
+      id: globalId,
+      globalId,
       pid: session.pid,
       kind: session.kind,
       name,
@@ -56,7 +58,11 @@
       tty: session.tty || null,
       terminalApp: session.terminalApp || null,
       sessionId: session.sessionId,
-      spawnedAt: Date.now(),
+      hostname: session.hostname || null,
+      username: session.username || null,
+      isRemote: !!session.isRemote,
+      startedAt: Number.isFinite(session.startedAt) ? session.startedAt : null,
+      spawnedAt: Number.isFinite(session.startedAt) ? session.startedAt : Date.now(),
       desk: deskIdx,
       pos: null,
       tile: null,
@@ -72,7 +78,7 @@
       log: [{ t: Date.now(), msg: 'session appeared' }],
       taskText: session.lastPrompt || '(no prompt yet)',
       lastPrompt: session.lastPrompt || null,
-      thumbnail: makeThumbnail(session.sessionId),
+      thumbnail: makeThumbnail(globalId),
     };
   }
 
@@ -134,7 +140,8 @@
 
   // Reconcile world.agents against the latest SSE session list.
   function reconcile(world, sessions) {
-    const incoming = new Map(sessions.map(s => [s.sessionId, s]));
+    const keyOf = s => s.globalId || s.sessionId;
+    const incoming = new Map(sessions.map(s => [keyOf(s), s]));
 
     // Remove agents whose session disappeared
     for (let i = world.agents.length - 1; i >= 0; i--) {
@@ -147,7 +154,8 @@
 
     // Add or update
     for (const s of sessions) {
-      let a = world.agents.find(x => x.id === s.sessionId);
+      const key = keyOf(s);
+      let a = world.agents.find(x => x.id === key);
       if (!a) {
         const deskIdx = pickFreeDesk(world);
         a = buildAgent(s, deskIdx);
@@ -178,6 +186,13 @@
         a.pid = s.pid;
         a.tty = s.tty || a.tty;
         a.terminalApp = s.terminalApp || a.terminalApp;
+        a.hostname = s.hostname || a.hostname;
+        a.username = s.username || a.username;
+        a.isRemote = !!s.isRemote;
+        if (Number.isFinite(s.startedAt)) {
+          a.startedAt = s.startedAt;
+          a.spawnedAt = s.startedAt;
+        }
         if (s.status !== a.realStatus) {
           a.realStatus = s.status;
           applyStatusFlip(a, world);

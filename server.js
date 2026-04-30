@@ -3,6 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { execSync, execFile, execFileSync } = require('child_process');
 
 const PORT = Number(process.env.PORT || 7777);
@@ -10,6 +11,26 @@ const HOME = os.homedir();
 const CLAUDE_SESSIONS_DIR = path.join(HOME, '.claude', 'sessions');
 const CLAUDE_PROJECTS_DIR = path.join(HOME, '.claude', 'projects');
 const CODEX_SESSIONS_DIR = path.join(HOME, '.codex', 'sessions');
+
+const MODE = (process.env.VILLAGE_MODE || 'local').toLowerCase();
+const VILLAGE_TOKEN = process.env.VILLAGE_TOKEN || '';
+const VILLAGE_HUB = (process.env.VILLAGE_HUB || '').replace(/\/$/, '');
+const REDACT_PROMPTS = process.env.VILLAGE_REDACT_PROMPTS === '1';
+const SELF_HOSTNAME = (process.env.VILLAGE_FAKE_HOSTNAME || os.hostname()).split('.')[0];
+const SELF_USERNAME = (() => { try { return os.userInfo().username; } catch { return 'unknown'; } })();
+
+if ((MODE === 'hub' || MODE === 'publish') && !VILLAGE_TOKEN) {
+  console.error(`agent-village: VILLAGE_TOKEN is required in ${MODE} mode. Generate one with \`openssl rand -hex 32\`.`);
+  process.exit(1);
+}
+if (MODE === 'publish' && !VILLAGE_HUB) {
+  console.error('agent-village: VILLAGE_HUB is required in publish mode (e.g., http://hub.local:7777).');
+  process.exit(1);
+}
+if (MODE !== 'local' && MODE !== 'hub' && MODE !== 'publish') {
+  console.error(`agent-village: unknown VILLAGE_MODE=${MODE}. Use local, hub, or publish.`);
+  process.exit(1);
+}
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -266,6 +287,15 @@ function buildSessions() {
     });
   }
 
+  for (const s of sessions) {
+    s.hostname = SELF_HOSTNAME;
+    s.username = SELF_USERNAME;
+    s.globalId = `${SELF_HOSTNAME}:${s.sessionId}`;
+    s.startedAt = pidStart(s.pid);
+    if (s.kind === 'codex' && !s.startedAt) s.startedAt = parseRolloutTs(`${s.sessionId}.jsonl`);
+    if (REDACT_PROMPTS) s.lastPrompt = null;
+  }
+
   sessions.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
   return sessions;
 }
@@ -285,23 +315,96 @@ function serveStatic(req, res) {
 }
 
 const sseClients = new Set();
-let lastSnapshotJson = '';
+let lastSnapshotStable = '';
 const lastSessionsByPid = new Map();
 
-function refreshSnapshot() {
-  const snapshot = buildSessions();
+// hub-only: peer state, keyed by hostname
+const peers = new Map();
+
+const PEER_STALE_MS = 10_000;
+
+function sweepStalePeers() {
+  const now = Date.now();
+  for (const [host, peer] of peers) {
+    if (now - peer.lastSeen > PEER_STALE_MS) peers.delete(host);
+  }
+}
+
+function currentSessions() {
+  // Local discovery always runs (even on the hub — the hub is also a source).
+  const local = buildSessions();
   lastSessionsByPid.clear();
-  for (const s of snapshot) lastSessionsByPid.set(s.pid, s);
-  return snapshot;
+  for (const s of local) lastSessionsByPid.set(s.pid, s);
+
+  if (MODE !== 'hub') return local.map(s => ({ ...s, isRemote: false }));
+
+  sweepStalePeers();
+  const merged = new Map();
+  for (const s of local) merged.set(s.globalId, { ...s, isRemote: false });
+  for (const peer of peers.values()) {
+    for (const s of peer.sessions) {
+      if (!s || !s.globalId) continue;
+      if (merged.has(s.globalId)) continue; // local wins on collision
+      merged.set(s.globalId, { ...s, isRemote: s.hostname !== SELF_HOSTNAME });
+    }
+  }
+  return [...merged.values()];
+}
+
+function computeLeaderboard(sessions) {
+  const byUser = new Map();
+  for (const s of sessions) {
+    const user = s.username || 'unknown';
+    if (!byUser.has(user)) byUser.set(user, { username: user, count: 0, hosts: new Set() });
+    const e = byUser.get(user);
+    e.count += 1;
+    e.hosts.add(s.hostname);
+  }
+  const mostAgents = [...byUser.values()]
+    .map(e => ({ username: e.username, count: e.count, hostnames: [...e.hosts].sort() }))
+    .sort((a, b) => b.count - a.count || a.username.localeCompare(b.username))
+    .slice(0, 10);
+
+  const longestRunning = sessions
+    .filter(s => Number.isFinite(s.startedAt))
+    .map(s => ({
+      globalId: s.globalId,
+      username: s.username,
+      hostname: s.hostname,
+      kind: s.kind,
+      cwd: s.cwd,
+      startedAt: s.startedAt,
+    }))
+    .sort((a, b) => a.startedAt - b.startedAt) // oldest first = longest running
+    .slice(0, 10);
+
+  return { mostAgents, longestRunning };
+}
+
+function buildSnapshotPayload() {
+  const sessions = currentSessions();
+  const leaderboard = computeLeaderboard(sessions);
+  return { sessions, leaderboard };
+}
+
+function wirePayload(snapshot) {
+  return JSON.stringify({
+    version: 1,
+    hub: { hostname: SELF_HOSTNAME, username: SELF_USERNAME, mode: MODE },
+    sessions: snapshot.sessions,
+    leaderboard: snapshot.leaderboard,
+    generatedAt: Date.now(),
+  });
 }
 
 function broadcast() {
   let snapshot;
-  try { snapshot = refreshSnapshot(); } catch (e) { console.error('snapshot error', e); return; }
-  const json = JSON.stringify(snapshot);
-  if (json === lastSnapshotJson) return;
-  lastSnapshotJson = json;
-  const payload = `data: ${json}\n\n`;
+  try { snapshot = buildSnapshotPayload(); } catch (e) { console.error('snapshot error', e); return; }
+  const stable = JSON.stringify(snapshot);
+  if (stable === lastSnapshotStable && sseClients.size === 0) return;
+  lastSnapshotStable = stable;
+  if (sseClients.size === 0) return;
+  const payload = `data: ${wirePayload(snapshot)}\n\n`;
   for (const c of sseClients) c.write(payload);
 }
 
@@ -370,10 +473,58 @@ function serveSpriteIndex(req, res, kind) {
   res.end(JSON.stringify(files));
 }
 
+function tokensMatch(a, b) {
+  if (!a || !b) return false;
+  const ab = Buffer.from(String(a), 'utf8');
+  const bb = Buffer.from(String(b), 'utf8');
+  if (ab.length !== bb.length) return false;
+  try { return crypto.timingSafeEqual(ab, bb); } catch { return false; }
+}
+
+function readJsonBody(req, maxBytes, cb) {
+  let total = 0;
+  const chunks = [];
+  req.on('data', c => {
+    total += c.length;
+    if (total > maxBytes) { req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    let body;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+    catch { return cb(new Error('bad-json')); }
+    cb(null, body);
+  });
+  req.on('error', err => cb(err));
+}
+
+function handlePublish(req, res) {
+  if (MODE !== 'hub') return sendJson(res, 404, { ok: false, reason: 'not-hub' });
+  if (!tokensMatch(req.headers['x-village-token'], VILLAGE_TOKEN)) {
+    return sendJson(res, 401, { ok: false, reason: 'unauthorized' });
+  }
+  readJsonBody(req, 1024 * 1024, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, reason: 'bad-json' });
+    if (!body || typeof body.hostname !== 'string' || !Array.isArray(body.sessions)) {
+      return sendJson(res, 400, { ok: false, reason: 'bad-shape' });
+    }
+    peers.set(body.hostname, {
+      hostname: body.hostname,
+      username: typeof body.username === 'string' ? body.username : 'unknown',
+      remoteAddr: req.socket.remoteAddress,
+      lastSeen: Date.now(),
+      publishedAt: Number(body.publishedAt) || Date.now(),
+      sessions: body.sessions,
+    });
+    sendJson(res, 200, { ok: true, accepted: body.sessions.length });
+  });
+}
+
 const server = http.createServer((req, res) => {
   const spriteIdx = req.url.match(/^\/sprites\/(claude|codex)\/index\.json$/);
   if (spriteIdx) return serveSpriteIndex(req, res, spriteIdx[1]);
   if (req.method === 'POST' && /^\/focus\/\d+$/.test(req.url)) return handleFocus(req, res);
+  if (req.method === 'POST' && req.url === '/publish') return handlePublish(req, res);
   if (req.url === '/events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -382,17 +533,77 @@ const server = http.createServer((req, res) => {
     });
     sseClients.add(res);
     let snapshot;
-    try { snapshot = refreshSnapshot(); } catch { snapshot = []; }
-    lastSnapshotJson = JSON.stringify(snapshot);
-    res.write(`data: ${lastSnapshotJson}\n\n`);
+    try { snapshot = buildSnapshotPayload(); } catch { snapshot = { sessions: [], leaderboard: { mostAgents: [], longestRunning: [] } }; }
+    lastSnapshotStable = JSON.stringify(snapshot);
+    res.write(`data: ${wirePayload(snapshot)}\n\n`);
     req.on('close', () => sseClients.delete(res));
     return;
   }
   serveStatic(req, res);
 });
 
-setInterval(broadcast, 2000);
+let lastPublishError = { msg: '', when: 0 };
+function logPublishErrorMaybe(msg) {
+  const now = Date.now();
+  if (msg === lastPublishError.msg && now - lastPublishError.when < 30_000) return;
+  lastPublishError = { msg, when: now };
+  console.warn(`agent-village publisher: ${msg}`);
+}
+let lastPublishOk = false;
+function notePublishOk(count) {
+  if (!lastPublishOk) console.log(`agent-village publisher: hub reachable, sent ${count} sessions`);
+  lastPublishOk = true;
+}
+function notePublishFail() { lastPublishOk = false; }
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`agent-village listening on http://localhost:${PORT}`);
-});
+async function publishToHub() {
+  let sessions;
+  try { sessions = buildSessions(); } catch (e) { logPublishErrorMaybe(`buildSessions failed: ${e.message}`); return; }
+  const body = JSON.stringify({
+    hostname: SELF_HOSTNAME,
+    username: SELF_USERNAME,
+    publishedAt: Date.now(),
+    sessions,
+  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`${VILLAGE_HUB}/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Village-Token': VILLAGE_TOKEN },
+      body,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      notePublishFail();
+      logPublishErrorMaybe(`hub returned ${res.status}`);
+    } else {
+      notePublishOk(sessions.length);
+    }
+  } catch (err) {
+    notePublishFail();
+    logPublishErrorMaybe(err && err.message ? err.message : String(err));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+if (MODE === 'publish') {
+  if (typeof fetch !== 'function') {
+    console.error('agent-village: publish mode requires Node 18+ (global fetch).');
+    process.exit(1);
+  }
+  console.log(`agent-village publisher: hostname=${SELF_HOSTNAME} user=${SELF_USERNAME} hub=${VILLAGE_HUB}${REDACT_PROMPTS ? ' (redacting prompts)' : ''}`);
+  publishToHub();
+  setInterval(publishToHub, 2000);
+} else {
+  setInterval(broadcast, 2000);
+  const bindHost = MODE === 'hub' ? '0.0.0.0' : '127.0.0.1';
+  server.listen(PORT, bindHost, () => {
+    if (MODE === 'hub') {
+      console.log(`agent-village hub listening on http://${SELF_HOSTNAME}:${PORT} (bound to 0.0.0.0)${REDACT_PROMPTS ? ' (redacting local prompts)' : ''}`);
+    } else {
+      console.log(`agent-village listening on http://localhost:${PORT}`);
+    }
+  });
+}
