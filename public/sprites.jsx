@@ -30,6 +30,10 @@ const HAIR  = ['#2a1a10', '#5a3520', '#8a4a20', '#c9882c', '#e6c878', '#9a3a2a',
 const SHIRT = ['#6ba368', '#c75c4a', '#e0a23a', '#7a8cc4', '#9b6cc4', '#3a8a8a', '#d96d8e', '#4a5a8a', '#b8543a'];
 const PANT  = ['#3a3a4a', '#2a2a2a', '#5a4a3a', '#3a5a3a', '#4a3a5a', '#6a4a3a'];
 const SHOE  = ['#1a1410', '#3a2515', '#5a3a26'];
+const ACCENT = ['#f5e6c8', '#3a2515', '#e6b48b'];
+const HAIR_STYLE = ['short', 'long', 'spike', 'cap'];
+const SHIRT_STYLE = ['tee', 'hoodie', 'jacket', 'overalls'];
+const BOTTOM_STYLE = ['pants', 'shorts'];
 
 const STATUS_COLOR = {
   working:  '#6ba368',
@@ -48,22 +52,55 @@ function makeCanvas(w, h) {
   return { c, ctx };
 }
 function pick(rng, arr) { return arr[Math.floor(rng() * arr.length)]; }
+function isHexColor(value) { return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value); }
+function hairStyleIndex(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < HAIR_STYLE.length) return value;
+  if (typeof value !== 'string') return null;
+  const idx = HAIR_STYLE.indexOf(value.toLowerCase());
+  if (idx !== -1) return idx;
+  return /^[0-3]$/.test(value) ? Number(value) : null;
+}
+function optionValue(value, options) {
+  if (typeof value !== 'string') return null;
+  const normalized = value.toLowerCase();
+  return options.includes(normalized) ? normalized : null;
+}
+
+function agentPartsFor(id, appearance) {
+  const rng = mulberry32(hashSeed(id));
+  const defaults = {
+    skin: pick(rng, SKIN),
+    hair: pick(rng, HAIR),
+    shirt: pick(rng, SHIRT),
+    pant: pick(rng, PANT),
+    shoe: pick(rng, SHOE),
+    hairStyle: Math.floor(rng() * 4),
+    shirtStyle: 'tee',
+    bottomStyle: 'pants',
+    hasGlasses: rng() < 0.35,
+    accent: pick(rng, ACCENT),
+  };
+  if (!appearance || typeof appearance !== 'object') return defaults;
+  const p = { ...defaults };
+  for (const field of ['skin', 'hair', 'shirt', 'pant', 'shoe', 'accent']) {
+    if (isHexColor(appearance[field])) p[field] = appearance[field].toLowerCase();
+  }
+  const hs = hairStyleIndex(appearance.hairStyle);
+  if (hs != null) p.hairStyle = hs;
+  const shirtStyle = optionValue(appearance.shirtStyle, SHIRT_STYLE);
+  if (shirtStyle) p.shirtStyle = shirtStyle;
+  const bottomStyle = optionValue(appearance.bottomStyle, BOTTOM_STYLE);
+  if (bottomStyle) p.bottomStyle = bottomStyle;
+  if (typeof appearance.hasGlasses === 'boolean') p.hasGlasses = appearance.hasGlasses;
+  return p;
+}
 
 // ── AGENT SPRITE ───────────────────────────────────────────────────────────
 // 16x24 source. 4 directions: down, left, right, up. 2 frames each (idle bob).
 // Returns a sprite sheet canvas: 8 cols × 3 rows? we keep it simple: 8 frames in a row.
 // Layout: frames[0..1]=down, [2..3]=left, [4..5]=right, [6..7]=up.
-function generateAgent(id) {
-  const rng = mulberry32(hashSeed(id));
-  const skin = pick(rng, SKIN);
-  const hair = pick(rng, HAIR);
-  const shirt = pick(rng, SHIRT);
-  const pant = pick(rng, PANT);
-  const shoe = pick(rng, SHOE);
-  const hairStyle = Math.floor(rng() * 4); // 0 short, 1 long, 2 spike, 3 cap
-  const hasGlasses = rng() < 0.35;
-  const accent = pick(rng, ['#f5e6c8', '#3a2515', '#e6b48b']); // shirt accent stripe
-
+function generateAgent(id, appearance) {
+  const parts = agentPartsFor(id, appearance);
   const W = 16, H = 24, FRAMES = 8;
   const { c, ctx } = makeCanvas(W * FRAMES, H);
 
@@ -71,9 +108,9 @@ function generateAgent(id) {
     const dir = Math.floor(f / 2);   // 0 down, 1 left, 2 right, 3 up
     const step = f % 2;               // 0 / 1 idle bob
     const ox = f * W;
-    drawAgentFrame(ctx, ox, 0, { skin, hair, shirt, pant, shoe, hairStyle, hasGlasses, accent }, dir, step);
+    drawAgentFrame(ctx, ox, 0, parts, dir, step);
   }
-  return { canvas: c, palette: { skin, hair, shirt, pant }, hairStyle };
+  return { canvas: c, palette: parts, hairStyle: parts.hairStyle };
 }
 
 function drawAgentFrame(ctx, ox, oy, p, dir, step) {
@@ -87,15 +124,30 @@ function drawAgentFrame(ctx, ox, oy, p, dir, step) {
 
   // legs (with walk frame swap)
   ctx.fillStyle = p.pant;
+  const legTop = p.bottomStyle === 'shorts' ? 17 : 18;
+  const legHeight = p.bottomStyle === 'shorts' ? 2 : 4;
   if (step === 0) {
-    ctx.fillRect(bx + 1, oy + 18, 2, 4);
-    ctx.fillRect(bx + 5, oy + 18, 2, 4);
+    ctx.fillRect(bx + 1, oy + legTop, 2, legHeight);
+    ctx.fillRect(bx + 5, oy + legTop, 2, legHeight);
   } else {
     // alternating
-    ctx.fillRect(bx + 1, oy + 18, 2, 3);
-    ctx.fillRect(bx + 5, oy + 18, 2, 3);
-    ctx.fillRect(bx + 1, oy + 21, 3, 1);
-    ctx.fillRect(bx + 4, oy + 21, 3, 1);
+    if (p.bottomStyle === 'shorts') {
+      ctx.fillRect(bx + 1, oy + legTop, 2, legHeight);
+      ctx.fillRect(bx + 5, oy + legTop, 2, legHeight);
+      ctx.fillStyle = p.skin;
+      ctx.fillRect(bx + 1, oy + 19, 2, 3);
+      ctx.fillRect(bx + 5, oy + 19, 2, 3);
+    } else {
+      ctx.fillRect(bx + 1, oy + legTop, 2, Math.max(1, legHeight - 1));
+      ctx.fillRect(bx + 5, oy + legTop, 2, Math.max(1, legHeight - 1));
+      ctx.fillRect(bx + 1, oy + 21, 3, 1);
+      ctx.fillRect(bx + 4, oy + 21, 3, 1);
+    }
+  }
+  if (p.bottomStyle === 'shorts' && step === 0) {
+    ctx.fillStyle = p.skin;
+    ctx.fillRect(bx + 1, oy + 19, 2, 3);
+    ctx.fillRect(bx + 5, oy + 19, 2, 3);
   }
   ctx.fillStyle = p.shoe;
   ctx.fillRect(bx + 1, oy + 22, 2, 1);
@@ -103,10 +155,33 @@ function drawAgentFrame(ctx, ox, oy, p, dir, step) {
 
   // torso
   ctx.fillStyle = p.shirt;
-  ctx.fillRect(bx, oy + 12 - bob, 8, 6 + bob);
-  // shirt accent
-  ctx.fillStyle = p.accent;
-  ctx.fillRect(bx, oy + 14 - bob, 8, 1);
+  if (p.shirtStyle === 'hoodie') {
+    ctx.fillRect(bx, oy + 11 - bob, 8, 7 + bob);
+    ctx.fillStyle = p.accent;
+    ctx.fillRect(bx + 3, oy + 12 - bob, 1, 4);
+    ctx.fillRect(bx + 5, oy + 12 - bob, 1, 4);
+    ctx.fillRect(bx + 2, oy + 15 - bob, 4, 1);
+  } else if (p.shirtStyle === 'jacket') {
+    ctx.fillRect(bx, oy + 12 - bob, 8, 6 + bob);
+    ctx.fillStyle = p.accent;
+    ctx.fillRect(bx + 3, oy + 12 - bob, 2, 6 + bob);
+    ctx.fillStyle = p.shirt;
+    ctx.fillRect(bx, oy + 12 - bob, 2, 6 + bob);
+    ctx.fillRect(bx + 6, oy + 12 - bob, 2, 6 + bob);
+  } else if (p.shirtStyle === 'overalls') {
+    ctx.fillRect(bx, oy + 12 - bob, 8, 6 + bob);
+    ctx.fillStyle = p.pant;
+    ctx.fillRect(bx + 1, oy + 12 - bob, 2, 6 + bob);
+    ctx.fillRect(bx + 5, oy + 12 - bob, 2, 6 + bob);
+    ctx.fillRect(bx + 2, oy + 15 - bob, 4, 3 + bob);
+    ctx.fillStyle = p.accent;
+    ctx.fillRect(bx + 2, oy + 13 - bob, 1, 1);
+    ctx.fillRect(bx + 5, oy + 13 - bob, 1, 1);
+  } else {
+    ctx.fillRect(bx, oy + 12 - bob, 8, 6 + bob);
+    ctx.fillStyle = p.accent;
+    ctx.fillRect(bx, oy + 14 - bob, 8, 1);
+  }
 
   // arms
   ctx.fillStyle = p.shirt;
@@ -430,8 +505,9 @@ function rugLarge() {
 
 window.PixelSprites = {
   TILE, SCALE, PX,
+  SKIN, HAIR, SHIRT, PANT, SHOE, ACCENT, HAIR_STYLE, SHIRT_STYLE, BOTTOM_STYLE,
   STATUS_COLOR,
-  generateAgent,
+  generateAgent, agentPartsFor,
   tileFloor, tileRug, tileWallTop, tileWainscot,
   deskWithMonitor, coffeeStation, plantBig, lamp, rugLarge,
   hashSeed, mulberry32,

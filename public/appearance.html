@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Agent Village Appearance</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Press+Start+2P&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #18120f;
+    --panel: #241a15;
+    --panel-2: #2e2119;
+    --line: rgba(245, 230, 200, 0.16);
+    --cream: #f5e6c8;
+    --muted: rgba(245, 230, 200, 0.62);
+    --leaf: #6ba368;
+    --gold: #f4c860;
+    --rust: #c75c4a;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; min-height: 100%;
+    background: var(--bg); color: var(--cream);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  body {
+    display: grid; place-items: center;
+    padding: 28px;
+  }
+  main {
+    width: min(900px, 100%);
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 18px;
+  }
+  .preview, .editor {
+    background: rgba(36, 26, 21, 0.94);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.35);
+  }
+  .preview {
+    min-height: 420px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px;
+    padding: 22px;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-family: 'Press Start 2P', system-ui, sans-serif;
+    font-size: 18px;
+    line-height: 1.4;
+  }
+  .sub { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 0; }
+  .sprite-stage {
+    width: 160px; height: 192px;
+    display: grid; place-items: center;
+    background: #1a1410;
+    border: 1px solid rgba(245, 230, 200, 0.12);
+    border-radius: 8px;
+  }
+  canvas {
+    width: 96px; height: 144px;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  .identity {
+    width: 100%;
+    padding: 10px;
+    background: rgba(245, 230, 200, 0.05);
+    border: 1px solid rgba(245, 230, 200, 0.08);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .editor { padding: 22px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 22px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  input[type="color"], select {
+    width: 100%;
+    height: 38px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--cream);
+    font: inherit;
+  }
+  input[type="color"] { padding: 3px; }
+  select { padding: 0 10px; }
+  .segmented {
+    height: 38px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+  }
+  .segmented button {
+    border: 0;
+    padding: 0 8px;
+    background: transparent;
+    color: var(--muted);
+  }
+  .segmented button.active {
+    background: var(--gold);
+    color: #10100c;
+  }
+  .check {
+    min-height: 38px;
+    justify-content: end;
+  }
+  .check-row {
+    height: 38px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--cream);
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
+  }
+  input[type="checkbox"] {
+    width: 16px; height: 16px;
+    accent-color: var(--leaf);
+  }
+  .actions {
+    display: flex; gap: 10px; flex-wrap: wrap;
+    margin-top: 22px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid rgba(245, 230, 200, 0.2);
+    border-radius: 6px;
+    background: rgba(245, 230, 200, 0.07);
+    color: var(--cream);
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 9px 12px;
+  }
+  button:hover { background: rgba(245, 230, 200, 0.14); }
+  .primary {
+    background: var(--leaf);
+    border-color: var(--leaf);
+    color: #10100c;
+  }
+  .danger {
+    color: var(--rust);
+    border-color: rgba(199, 92, 74, 0.42);
+  }
+  .msg {
+    min-height: 20px;
+    margin-top: 14px;
+    color: var(--gold);
+    font-size: 12px;
+  }
+  @media (max-width: 760px) {
+    body { padding: 16px; place-items: start center; }
+    main { grid-template-columns: 1fr; }
+    .preview { min-height: auto; }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <main>
+    <section class="preview">
+      <div class="sprite-stage"><canvas id="preview" width="16" height="24"></canvas></div>
+      <div class="identity" id="identity">loading</div>
+    </section>
+    <section class="editor">
+      <h1>Your Sprite</h1>
+      <p class="sub">Saved changes apply to every agent this publisher sends to the hub. Reset returns to the normal generated look.</p>
+      <div class="grid">
+        <label>Skin <input id="skin" type="color"></label>
+        <label>Hair <input id="hair" type="color"></label>
+        <label>Shirt <input id="shirt" type="color"></label>
+        <label>Pants <input id="pant" type="color"></label>
+        <label>Shoes <input id="shoe" type="color"></label>
+        <label>Accent <input id="accent" type="color"></label>
+        <label>Hair style <select id="hairStyle"></select></label>
+        <label>Shirt option <select id="shirtStyle"></select></label>
+        <label>Bottoms <span class="segmented" id="bottomStyle"></span></label>
+        <label class="check">Glasses <span class="check-row"><input id="hasGlasses" type="checkbox"> Wear glasses</span></label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="save">Save</button>
+        <button id="randomize">Randomize</button>
+        <button class="danger" id="reset">Reset to generated</button>
+      </div>
+      <div class="msg" id="msg"></div>
+    </section>
+  </main>
+  <script src="sprites.jsx"></script>
+  <script src="appearance.js"></script>
+</body>
+</html>

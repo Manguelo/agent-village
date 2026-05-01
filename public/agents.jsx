@@ -13,26 +13,31 @@
   }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
-  function makeThumbnail(seed) {
+  function appearanceKey(appearance) {
+    if (!appearance || typeof appearance !== 'object') return '';
+    const keys = ['skin', 'hair', 'shirt', 'pant', 'shoe', 'accent', 'hairStyle', 'shirtStyle', 'bottomStyle', 'hasGlasses'];
+    return JSON.stringify(keys.reduce((out, key) => {
+      if (appearance[key] !== undefined) out[key] = appearance[key];
+      return out;
+    }, {}));
+  }
+
+  function makeThumbnail(sheet) {
     const c = document.createElement('canvas');
     c.width = 32; c.height = 32;
     const ctx = c.getContext('2d');
-    const rng = window.PixelSprites.mulberry32(window.PixelSprites.hashSeed(seed));
-    const palette = [
-      ['#3a2515', '#7a4a30', '#c9882c', '#f4c860'],
-      ['#1a3a4a', '#3a6a8a', '#7a8cc4', '#9bd0c4'],
-      ['#3a2a4a', '#6a4a8a', '#9b6cc4', '#d96d8e'],
-      ['#1a3a2a', '#3a8a4a', '#6ba368', '#9bd0a4'],
-    ][Math.floor(rng() * 4)];
-    for (let y = 0; y < 32; y++) {
-      for (let x = 0; x < 16; x++) {
-        const v = Math.floor(rng() * palette.length);
-        ctx.fillStyle = palette[v];
-        ctx.fillRect(x, y, 1, 1);
-        ctx.fillRect(31 - x, y, 1, 1);
-      }
-    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(sheet.canvas, 0, 0, 16, 24, 5, 0, 22, 32);
     return c.toDataURL();
+  }
+
+  function setAgentSheet(world, agent, appearance) {
+    const sheet = window.PixelSprites.generateAgent(agent.id, appearance || null);
+    world.agentSheets.set(agent.id, sheet);
+    agent.appearance = appearance || null;
+    agent.appearanceKey = appearanceKey(appearance);
+    agent.thumbnail = makeThumbnail(sheet);
   }
 
   function setBubble(agent, text, ms = 5000) {
@@ -78,7 +83,9 @@
       log: [{ t: Date.now(), msg: 'session appeared' }],
       taskText: session.lastPrompt || '(no prompt yet)',
       lastPrompt: session.lastPrompt || null,
-      thumbnail: makeThumbnail(globalId),
+      appearance: session.appearance || null,
+      appearanceKey: appearanceKey(session.appearance),
+      thumbnail: null,
     };
   }
 
@@ -169,8 +176,7 @@
           setBubble(a, a.lastPrompt || a.taskText, 5000);
           a.bubble && (a.bubble.startsAt = Date.now() + world.agents.length * 400);
         }
-        const sheet = window.PixelSprites.generateAgent(a.id);
-        world.agentSheets.set(a.id, sheet);
+        setAgentSheet(world, a, s.appearance);
         world.agents.push(a);
       } else {
         // refresh real fields
@@ -189,6 +195,10 @@
         a.hostname = s.hostname || a.hostname;
         a.username = s.username || a.username;
         a.isRemote = !!s.isRemote;
+        if (appearanceKey(s.appearance) !== a.appearanceKey) {
+          setAgentSheet(world, a, s.appearance);
+          logEvent(a, s.appearance ? 'sprite updated' : 'sprite reset');
+        }
         if (Number.isFinite(s.startedAt)) {
           a.startedAt = s.startedAt;
           a.spawnedAt = s.startedAt;

@@ -40,7 +40,55 @@ The hub binds to `0.0.0.0` so other machines can reach it. **This intentionally 
 VILLAGE_MODE=publish VILLAGE_HUB=http://hub.local:7777 VILLAGE_TOKEN=<token> node server.js
 ```
 
-The publisher has no HTTP listener. It reads its own Claude/Codex sessions every 2s and POSTs them to the hub. It heartbeats even when there are no sessions; if it stops publishing for 10s, its agents disappear from the dashboard.
+The publisher reads its own Claude/Codex sessions every 2s and POSTs them to the hub. It heartbeats even when there are no sessions; if it stops publishing for 10s, its agents disappear from the dashboard.
+
+The publisher also serves a local-only sprite editor at http://localhost:7777/appearance. It binds to `127.0.0.1`, so the editor is only available on the publisher machine.
+
+### Customize your sprite
+
+Open the editor on each publisher machine:
+
+```sh
+open http://localhost:7777/appearance
+```
+
+Saving a look writes `~/.agent-village/appearance.json` and applies it to every agent published by that machine. The editor supports colors, hair style, glasses, shirt options, and pants/shorts. The next heartbeat updates the hub automatically. If there is no saved look, the app uses the normal generated sprites.
+
+The editor saves these appearance fields:
+
+- `skin`, `hair`, `shirt`, `pant`, `shoe`, `accent` — hex colors.
+- `hairStyle` — one of `short`, `long`, `spike`, or `cap`.
+- `shirtStyle` — one of `tee`, `hoodie`, `jacket`, or `overalls`.
+- `bottomStyle` — `pants` or `shorts`.
+- `hasGlasses` — `true` or `false`.
+
+Example saved profile:
+
+```json
+{
+  "skin": "#f5d0a9",
+  "hair": "#123456",
+  "shirt": "#6ba368",
+  "pant": "#334455",
+  "shoe": "#1a1410",
+  "accent": "#f5e6c8",
+  "hairStyle": "cap",
+  "shirtStyle": "hoodie",
+  "bottomStyle": "shorts",
+  "hasGlasses": true
+}
+```
+
+Invalid or missing fields are ignored and fall back to generated defaults, so older saved profiles continue to work.
+
+To store the file somewhere else:
+
+```sh
+VILLAGE_APPEARANCE_FILE=/path/to/appearance.json \
+VILLAGE_MODE=publish VILLAGE_HUB=http://hub.local:7777 VILLAGE_TOKEN=<token> node server.js
+```
+
+Use **Reset to generated** in the editor to delete the saved look and return to normal generated sprites.
 
 ### Privacy: redact prompts
 
@@ -63,4 +111,4 @@ VILLAGE_REDACT_PROMPTS=1 node server.js
 - **Codex sessions** are linked by matching the running `codex` process's working directory (via `lsof`) to the most recent `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` file with the same cwd.
 - Each session is stamped with `hostname`, `username`, `globalId = ${hostname}:${sessionId}`, and `startedAt` (from `ps -o lstart`).
 - The hub polls every 2s, merges its own sessions with publisher heartbeats (deduped by `globalId`), and broadcasts a `{ sessions, leaderboard, hub }` payload over Server-Sent Events on `/events`.
-- Sprites are read from `public/sprites/{claude,codex}/`. Drop CC0 pixel characters in there. Falls back to emoji if empty. See `public/sprites/README.md`.
+- Sprites are generated in the browser from the session id unless a publisher includes a saved appearance profile.

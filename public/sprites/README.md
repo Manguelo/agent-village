@@ -1,15 +1,7 @@
 # Sprites
 
-Drop pixel-character PNGs into:
+Agent sprites are generated in the browser by `public/sprites.jsx`.
 
-- `claude/` — characters used for Claude Code sessions (suggested: orange-tinted)
-- `codex/` — characters used for Codex sessions (suggested: green-tinted)
+By default, each session gets a deterministic generated look from its session id. A publisher can override that with a saved appearance profile from the local editor at `/appearance`; when the profile is deleted, sessions go back to the normal generated look.
 
-Each PNG should be a single character on a transparent background. Square aspect (e.g. 32×32 or 64×64) works best. The CSS scales them up with `image-rendering: pixelated`.
-
-The server lists this folder at `/sprites/<kind>/index.json`, and the client picks one per session by hashing the session id. If the folder is empty the app falls back to colored emoji glyphs so it still works out of the box.
-
-## Free CC0 sources
-
-- https://opengameart.org/ — search "tiny RPG character" or "16x16 character"
-- https://itch.io/game-assets/free/tag-pixel-art — many free character packs
+The SVG files in `claude/` and `codex/` are legacy generated assets kept for reference. They are not used by the current canvas renderer.

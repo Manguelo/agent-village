@@ -11,10 +11,12 @@ const HOME = os.homedir();
 const CLAUDE_SESSIONS_DIR = path.join(HOME, '.claude', 'sessions');
 const CLAUDE_PROJECTS_DIR = path.join(HOME, '.claude', 'projects');
 const CODEX_SESSIONS_DIR = path.join(HOME, '.codex', 'sessions');
+const DEFAULT_APPEARANCE_FILE = path.join(HOME, '.agent-village', 'appearance.json');
 
 const MODE = (process.env.VILLAGE_MODE || 'local').toLowerCase();
 const VILLAGE_TOKEN = process.env.VILLAGE_TOKEN || '';
 const VILLAGE_HUB = (process.env.VILLAGE_HUB || '').replace(/\/$/, '');
+const VILLAGE_APPEARANCE_FILE = process.env.VILLAGE_APPEARANCE_FILE || DEFAULT_APPEARANCE_FILE;
 const REDACT_PROMPTS = process.env.VILLAGE_REDACT_PROMPTS === '1';
 const SELF_HOSTNAME = (process.env.VILLAGE_FAKE_HOSTNAME || os.hostname()).split('.')[0];
 const SELF_USERNAME = (() => { try { return os.userInfo().username; } catch { return 'unknown'; } })();
@@ -50,6 +52,94 @@ function safeRead(p) {
 
 function safeStat(p) {
   try { return fs.statSync(p); } catch { return null; }
+}
+
+const APPEARANCE_COLOR_FIELDS = ['skin', 'hair', 'shirt', 'pant', 'shoe', 'accent'];
+const APPEARANCE_HAIR_STYLES = ['short', 'long', 'spike', 'cap'];
+const APPEARANCE_SHIRT_STYLES = ['tee', 'hoodie', 'jacket', 'overalls'];
+const APPEARANCE_BOTTOM_STYLES = ['pants', 'shorts'];
+const APPEARANCE_DEFAULTS = {
+  skin: '#f5d0a9',
+  hair: '#5a3520',
+  shirt: '#6ba368',
+  pant: '#3a3a4a',
+  shoe: '#1a1410',
+  accent: '#f5e6c8',
+  hairStyle: 'short',
+  shirtStyle: 'tee',
+  bottomStyle: 'pants',
+  hasGlasses: false,
+};
+
+function normalizeHexColor(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`.toLowerCase();
+  }
+  return null;
+}
+
+function normalizeHairStyle(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < APPEARANCE_HAIR_STYLES.length) {
+    return APPEARANCE_HAIR_STYLES[value];
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (APPEARANCE_HAIR_STYLES.includes(trimmed)) return trimmed;
+  if (/^[0-3]$/.test(trimmed)) return APPEARANCE_HAIR_STYLES[Number(trimmed)];
+  return null;
+}
+
+function normalizeEnum(value, options) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  return options.includes(trimmed) ? trimmed : null;
+}
+
+function normalizeAppearance(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const out = {};
+  for (const field of APPEARANCE_COLOR_FIELDS) {
+    const color = normalizeHexColor(input[field]);
+    if (color) out[field] = color;
+  }
+  const hairStyle = normalizeHairStyle(input.hairStyle);
+  if (hairStyle) out.hairStyle = hairStyle;
+  const shirtStyle = normalizeEnum(input.shirtStyle, APPEARANCE_SHIRT_STYLES);
+  if (shirtStyle) out.shirtStyle = shirtStyle;
+  const bottomStyle = normalizeEnum(input.bottomStyle, APPEARANCE_BOTTOM_STYLES);
+  if (bottomStyle) out.bottomStyle = bottomStyle;
+  if (typeof input.hasGlasses === 'boolean') out.hasGlasses = input.hasGlasses;
+  else if (typeof input.hasGlasses === 'string') {
+    const v = input.hasGlasses.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(v)) out.hasGlasses = true;
+    else if (['0', 'false', 'no', 'off'].includes(v)) out.hasGlasses = false;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function readAppearanceProfile() {
+  const raw = safeRead(VILLAGE_APPEARANCE_FILE);
+  if (!raw || !raw.trim()) return null;
+  try { return normalizeAppearance(JSON.parse(raw)); } catch { return null; }
+}
+
+function writeAppearanceProfile(profile) {
+  const normalized = normalizeAppearance(profile);
+  if (!normalized) return false;
+  fs.mkdirSync(path.dirname(VILLAGE_APPEARANCE_FILE), { recursive: true });
+  const tmp = `${VILLAGE_APPEARANCE_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(normalized, null, 2)}\n`);
+  fs.renameSync(tmp, VILLAGE_APPEARANCE_FILE);
+  return true;
+}
+
+function deleteAppearanceProfile() {
+  try { fs.unlinkSync(VILLAGE_APPEARANCE_FILE); } catch (e) {
+    if (!e || e.code !== 'ENOENT') throw e;
+  }
 }
 
 function tailLines(filePath, maxBytes = 4 * 1024 * 1024) {
@@ -242,6 +332,7 @@ function lastCodexUserPrompt(rolloutPath) {
 
 function buildSessions() {
   const { claude, codex, procMap } = listPids();
+  const appearance = readAppearanceProfile();
   const sessions = [];
 
   for (const { pid } of claude) {
@@ -293,6 +384,7 @@ function buildSessions() {
     s.globalId = `${SELF_HOSTNAME}:${s.sessionId}`;
     s.startedAt = pidStart(s.pid);
     if (s.kind === 'codex' && !s.startedAt) s.startedAt = parseRolloutTs(`${s.sessionId}.jsonl`);
+    if (appearance) s.appearance = appearance;
     if (REDACT_PROMPTS) s.lastPrompt = null;
   }
 
@@ -303,6 +395,12 @@ function buildSessions() {
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(req.url.split('?')[0]);
   if (urlPath === '/') urlPath = '/index.html';
+  if (urlPath === '/appearance') {
+    if (!canEditAppearance()) {
+      res.writeHead(404); return res.end('not found');
+    }
+    urlPath = '/appearance.html';
+  }
   const filePath = path.normalize(path.join(PUBLIC_DIR, urlPath));
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403); return res.end('forbidden');
@@ -436,6 +534,55 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+function canEditAppearance() {
+  return MODE !== 'hub';
+}
+
+function appearancePayload() {
+  return {
+    ok: true,
+    appearance: readAppearanceProfile(),
+    defaults: APPEARANCE_DEFAULTS,
+    options: {
+      hairStyle: APPEARANCE_HAIR_STYLES,
+      shirtStyle: APPEARANCE_SHIRT_STYLES,
+      bottomStyle: APPEARANCE_BOTTOM_STYLES,
+    },
+    file: VILLAGE_APPEARANCE_FILE,
+    user: { hostname: SELF_HOSTNAME, username: SELF_USERNAME },
+  };
+}
+
+function handleAppearanceApi(req, res) {
+  if (!canEditAppearance()) return sendJson(res, 404, { ok: false, reason: 'not-available' });
+  if (req.method === 'GET' && req.url === '/api/appearance') {
+    return sendJson(res, 200, appearancePayload());
+  }
+  if (req.method === 'PUT' && req.url === '/api/appearance') {
+    return readJsonBody(req, 64 * 1024, (err, body) => {
+      if (err) return sendJson(res, 400, { ok: false, reason: 'bad-json' });
+      const profile = body && body.appearance && typeof body.appearance === 'object' ? body.appearance : body;
+      const normalized = normalizeAppearance(profile);
+      if (!normalized) return sendJson(res, 400, { ok: false, reason: 'empty-or-invalid-appearance' });
+      try {
+        writeAppearanceProfile(normalized);
+        sendJson(res, 200, appearancePayload());
+      } catch (e) {
+        sendJson(res, 500, { ok: false, reason: 'write-failed', error: e.message });
+      }
+    });
+  }
+  if (req.method === 'DELETE' && req.url === '/api/appearance') {
+    try {
+      deleteAppearanceProfile();
+      return sendJson(res, 200, appearancePayload());
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, reason: 'delete-failed', error: e.message });
+    }
+  }
+  sendJson(res, 404, { ok: false, reason: 'not-found' });
+}
+
 function handleFocus(req, res) {
   const m = req.url.match(/^\/focus\/(\d+)$/);
   if (!m) return sendJson(res, 400, { ok: false, reason: 'bad-request' });
@@ -514,7 +661,14 @@ function handlePublish(req, res) {
       remoteAddr: req.socket.remoteAddress,
       lastSeen: Date.now(),
       publishedAt: Number(body.publishedAt) || Date.now(),
-      sessions: body.sessions,
+      sessions: body.sessions.map(s => {
+        if (!s || typeof s !== 'object') return s;
+        const appearance = normalizeAppearance(s.appearance);
+        if (appearance) return { ...s, appearance };
+        const copy = { ...s };
+        delete copy.appearance;
+        return copy;
+      }),
     });
     sendJson(res, 200, { ok: true, accepted: body.sessions.length });
   });
@@ -523,6 +677,7 @@ function handlePublish(req, res) {
 const server = http.createServer((req, res) => {
   const spriteIdx = req.url.match(/^\/sprites\/(claude|codex)\/index\.json$/);
   if (spriteIdx) return serveSpriteIndex(req, res, spriteIdx[1]);
+  if (req.url === '/api/appearance') return handleAppearanceApi(req, res);
   if (req.method === 'POST' && /^\/focus\/\d+$/.test(req.url)) return handleFocus(req, res);
   if (req.method === 'POST' && req.url === '/publish') return handlePublish(req, res);
   if (req.url === '/events') {
@@ -596,6 +751,9 @@ if (MODE === 'publish') {
   console.log(`agent-village publisher: hostname=${SELF_HOSTNAME} user=${SELF_USERNAME} hub=${VILLAGE_HUB}${REDACT_PROMPTS ? ' (redacting prompts)' : ''}`);
   publishToHub();
   setInterval(publishToHub, 2000);
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`agent-village publisher appearance editor at http://localhost:${PORT}/appearance`);
+  });
 } else {
   setInterval(broadcast, 2000);
   const bindHost = MODE === 'hub' ? '0.0.0.0' : '127.0.0.1';
