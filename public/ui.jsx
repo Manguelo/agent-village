@@ -191,14 +191,13 @@ function WorldCanvas({ world, onHover, onClick, dayPhase }) {
         const fw = 16, fh = 24;
         const frameIdx = a.dir * 2 + (a.frame % 2);
         const sx = frameIdx * fw;
-        const sy = a.expression === 'happy' ? fh : 0;
         // Celebration "jump" lift — pure visual offset, no sim impact
         const lift = a.celebrate && a.celebrate.kind === 'jump'
           ? Math.max(0, Math.sin(((Date.now() - a.celebrate.startedAt) / 180)) * 8)
           : 0;
         const dx = camX + a.pos.x - (fw * window.PixelSprites.SCALE) / 2;
         const dy = camY + a.pos.y - (fh * window.PixelSprites.SCALE) + (PX / 2) - lift;
-        ctx.drawImage(sheet.canvas, sx, sy, fw, fh,
+        ctx.drawImage(sheet.canvas, sx, 0, fw, fh,
           Math.round(dx), Math.round(dy),
           fw * window.PixelSprites.SCALE, fh * window.PixelSprites.SCALE);
 

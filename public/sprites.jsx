@@ -97,26 +97,22 @@ function agentPartsFor(id, appearance) {
 
 // ── AGENT SPRITE ───────────────────────────────────────────────────────────
 // 16x24 source. 4 directions: down, left, right, up. 2 frames each (idle bob).
-// Sheet is 8 cols × 2 rows: top row = neutral expression, bottom row = happy.
-// Frame layout per row: [0..1]=down, [2..3]=left, [4..5]=right, [6..7]=up.
+// Sheet layout: 8 frames in a row — [0..1]=down, [2..3]=left, [4..5]=right, [6..7]=up.
 function generateAgent(id, appearance) {
   const parts = agentPartsFor(id, appearance);
-  const W = 16, H = 24, FRAMES = 8, EXPRESSIONS = 2;
-  const { c, ctx } = makeCanvas(W * FRAMES, H * EXPRESSIONS);
+  const W = 16, H = 24, FRAMES = 8;
+  const { c, ctx } = makeCanvas(W * FRAMES, H);
 
-  for (let exp = 0; exp < EXPRESSIONS; exp++) {
-    for (let f = 0; f < FRAMES; f++) {
-      const dir = Math.floor(f / 2);   // 0 down, 1 left, 2 right, 3 up
-      const step = f % 2;               // 0 / 1 idle bob
-      const ox = f * W;
-      const oy = exp * H;
-      drawAgentFrame(ctx, ox, oy, parts, dir, step, exp);
-    }
+  for (let f = 0; f < FRAMES; f++) {
+    const dir = Math.floor(f / 2);   // 0 down, 1 left, 2 right, 3 up
+    const step = f % 2;               // 0 / 1 idle bob
+    const ox = f * W;
+    drawAgentFrame(ctx, ox, 0, parts, dir, step);
   }
   return { canvas: c, palette: parts, hairStyle: parts.hairStyle };
 }
 
-function drawAgentFrame(ctx, ox, oy, p, dir, step, expression = 0) {
+function drawAgentFrame(ctx, ox, oy, p, dir, step) {
   // Body proportions: head 8x8, torso 8x6, legs 8x4 -> 24 tall, 8 wide centered in 16
   const bx = ox + 4; // body x offset
   const bob = step ? 1 : 0;
@@ -229,47 +225,26 @@ function drawAgentFrame(ctx, ox, oy, p, dir, step, expression = 0) {
     const eyeY = oy + 8 - bob;
 
     ctx.fillStyle = '#1a1410';
-    if (expression === 1) {
-      // happy ^_^ — short curved closed eyes, 2px wide
-      ctx.fillRect(eyeAX, eyeY, 2, 1);
-      ctx.fillRect(eyeBX, eyeY, 2, 1);
-    } else {
-      ctx.fillRect(eyeAX, eyeY, 1, 1);
-      ctx.fillRect(eyeBX, eyeY, 1, 1);
-    }
+    ctx.fillRect(eyeAX, eyeY, 1, 1);
+    ctx.fillRect(eyeBX, eyeY, 1, 1);
 
     // mouth
     let mouthX;
     if (dir === 1) mouthX = bx + 1;
     else if (dir === 2) mouthX = bx + 4;
     else mouthX = bx + 3;
-    if (expression === 1) {
-      // big grin — wider center bar with upturned corners
-      const grinX = mouthX - 1;
-      ctx.fillRect(grinX + 1, oy + 11 - bob, 3, 1);
-      ctx.fillRect(grinX, oy + 10 - bob, 1, 1);
-      ctx.fillRect(grinX + 4, oy + 10 - bob, 1, 1);
-    } else {
-      ctx.fillRect(mouthX, oy + 10 - bob, 2, 1);
-    }
+    ctx.fillRect(mouthX, oy + 10 - bob, 2, 1);
 
     if (p.hasGlasses) {
-      // glasses across both eyes for any face-visible direction
       ctx.fillStyle = '#1a1410';
       ctx.fillRect(eyeAX - 1, oy + 7 - bob, 3, 2);
       ctx.fillRect(eyeBX - 1, oy + 7 - bob, 3, 2);
-      // restore eye dots/curves on top of frames
       ctx.fillStyle = p.skin;
       ctx.fillRect(eyeAX, eyeY, 1, 1);
       ctx.fillRect(eyeBX, eyeY, 1, 1);
       ctx.fillStyle = '#1a1410';
-      if (expression === 1) {
-        ctx.fillRect(eyeAX, eyeY, 2, 1);
-        ctx.fillRect(eyeBX, eyeY, 2, 1);
-      } else {
-        ctx.fillRect(eyeAX, eyeY, 1, 1);
-        ctx.fillRect(eyeBX, eyeY, 1, 1);
-      }
+      ctx.fillRect(eyeAX, eyeY, 1, 1);
+      ctx.fillRect(eyeBX, eyeY, 1, 1);
     }
   }
 }

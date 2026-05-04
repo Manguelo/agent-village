@@ -106,7 +106,6 @@
       appearance: session.appearance || null,
       appearanceKey: appearanceKey(session.appearance),
       thumbnail: null,
-      expression: null,         // null | 'happy'
       celebrate: null,          // { kind, startedAt, endsAt }
       idleNextDecisionAt: 0,
     };
@@ -153,7 +152,6 @@
     agent.target = null;
     agent.intent = null;
     agent.status = 'celebrating';
-    agent.expression = 'happy';
     agent.dir = 0;
     const kind = pick(CELEBRATION_KINDS);
     const dur = Math.floor(rand(3500, 5000));
@@ -177,7 +175,6 @@
     }
     if (Date.now() > agent.celebrate.endsAt) {
       agent.celebrate = null;
-      agent.expression = null;
       chooseNextIdleActivity(agent, world);
     }
   }
@@ -295,7 +292,6 @@
     const winner = aWon ? aA : bA;
     const loser = aWon ? bA : aA;
     setBubble(winner, `🏆 won ${aWon ? m.scoreA : m.scoreB}–${aWon ? m.scoreB : m.scoreA}`, 4000);
-    winner.expression = 'happy';
     winner.celebrate = { kind: 'jump', startedAt: Date.now(), endsAt: Date.now() + 3000 };
     setBubble(loser, 'good game', 3000);
     logEvent(winner, `won 🏓 ${aWon ? m.scoreA : m.scoreB}–${aWon ? m.scoreB : m.scoreA}`);
@@ -355,7 +351,6 @@
       const p = world.agents.find(x => x.id === id);
       if (!p) continue;
       const personalScore = Math.floor(r.targetScore * rand(0.7, 1.3));
-      p.expression = 'happy';
       p.celebrate = { kind: 'pose', startedAt: Date.now(), endsAt: Date.now() + 2500 };
       setBubble(p, `🎮 ${personalScore.toLocaleString()}`, 4000);
       logEvent(p, `arcade score: ${personalScore.toLocaleString()}`);
@@ -414,7 +409,6 @@
       logEvent(agent, 'became busy → heading to desk');
       // If they were celebrating or playing a game, that gets cancelled
       agent.celebrate = null;
-      agent.expression = null;
     } else {
       // Was busy — task just finished; celebrate at desk.
       if (agent.status === 'working') {
@@ -501,10 +495,9 @@
     const speed = 2.4 * tilePx;
 
     for (const a of world.agents) {
-      // Expression timeout — works even after they've walked off mid-celebration.
+      // Celebration timeout — clears even after they've walked off mid-celebration.
       if (a.celebrate && Date.now() > a.celebrate.endsAt && a.status !== 'celebrating') {
         a.celebrate = null;
-        a.expression = null;
       }
 
       a.frameTime += dt;
