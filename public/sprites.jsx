@@ -97,23 +97,26 @@ function agentPartsFor(id, appearance) {
 
 // ── AGENT SPRITE ───────────────────────────────────────────────────────────
 // 16x24 source. 4 directions: down, left, right, up. 2 frames each (idle bob).
-// Returns a sprite sheet canvas: 8 cols × 3 rows? we keep it simple: 8 frames in a row.
-// Layout: frames[0..1]=down, [2..3]=left, [4..5]=right, [6..7]=up.
+// Sheet is 8 cols × 2 rows: top row = neutral expression, bottom row = happy.
+// Frame layout per row: [0..1]=down, [2..3]=left, [4..5]=right, [6..7]=up.
 function generateAgent(id, appearance) {
   const parts = agentPartsFor(id, appearance);
-  const W = 16, H = 24, FRAMES = 8;
-  const { c, ctx } = makeCanvas(W * FRAMES, H);
+  const W = 16, H = 24, FRAMES = 8, EXPRESSIONS = 2;
+  const { c, ctx } = makeCanvas(W * FRAMES, H * EXPRESSIONS);
 
-  for (let f = 0; f < FRAMES; f++) {
-    const dir = Math.floor(f / 2);   // 0 down, 1 left, 2 right, 3 up
-    const step = f % 2;               // 0 / 1 idle bob
-    const ox = f * W;
-    drawAgentFrame(ctx, ox, 0, parts, dir, step);
+  for (let exp = 0; exp < EXPRESSIONS; exp++) {
+    for (let f = 0; f < FRAMES; f++) {
+      const dir = Math.floor(f / 2);   // 0 down, 1 left, 2 right, 3 up
+      const step = f % 2;               // 0 / 1 idle bob
+      const ox = f * W;
+      const oy = exp * H;
+      drawAgentFrame(ctx, ox, oy, parts, dir, step, exp);
+    }
   }
   return { canvas: c, palette: parts, hairStyle: parts.hairStyle };
 }
 
-function drawAgentFrame(ctx, ox, oy, p, dir, step) {
+function drawAgentFrame(ctx, ox, oy, p, dir, step, expression = 0) {
   // Body proportions: head 8x8, torso 8x6, legs 8x4 -> 24 tall, 8 wide centered in 16
   const bx = ox + 4; // body x offset
   const bob = step ? 1 : 0;
@@ -215,31 +218,58 @@ function drawAgentFrame(ctx, ox, oy, p, dir, step) {
     ctx.fillRect(bx, oy + 3 - bob, 6, 1);
   }
 
-  // face — only if facing down or sideways
-  if (dir !== 3) { // not up
-    if (dir === 0) {
-      // eyes
-      ctx.fillStyle = '#1a1410';
-      ctx.fillRect(bx + 2, oy + 8 - bob, 1, 1);
-      ctx.fillRect(bx + 5, oy + 8 - bob, 1, 1);
-      // mouth
-      ctx.fillRect(bx + 3, oy + 10 - bob, 2, 1);
-    } else if (dir === 1) { // left
-      ctx.fillStyle = '#1a1410';
-      ctx.fillRect(bx + 2, oy + 8 - bob, 1, 1);
-      ctx.fillRect(bx + 3, oy + 10 - bob, 1, 1);
-    } else if (dir === 2) { // right
-      ctx.fillStyle = '#1a1410';
-      ctx.fillRect(bx + 5, oy + 8 - bob, 1, 1);
-      ctx.fillRect(bx + 4, oy + 10 - bob, 1, 1);
+  // face — full face for down/left/right; back of head when facing up
+  if (dir !== 3) {
+    // Eye positions shift slightly toward facing direction so sideways views
+    // still read as "the same face from a different angle" rather than profile.
+    let eyeAX, eyeBX;
+    if (dir === 1) { eyeAX = bx + 1; eyeBX = bx + 4; }       // left
+    else if (dir === 2) { eyeAX = bx + 3; eyeBX = bx + 6; }  // right
+    else { eyeAX = bx + 2; eyeBX = bx + 5; }                  // down
+    const eyeY = oy + 8 - bob;
+
+    ctx.fillStyle = '#1a1410';
+    if (expression === 1) {
+      // happy ^_^ — short curved closed eyes, 2px wide
+      ctx.fillRect(eyeAX, eyeY, 2, 1);
+      ctx.fillRect(eyeBX, eyeY, 2, 1);
+    } else {
+      ctx.fillRect(eyeAX, eyeY, 1, 1);
+      ctx.fillRect(eyeBX, eyeY, 1, 1);
     }
-    if (p.hasGlasses && (dir === 0)) {
+
+    // mouth
+    let mouthX;
+    if (dir === 1) mouthX = bx + 1;
+    else if (dir === 2) mouthX = bx + 4;
+    else mouthX = bx + 3;
+    if (expression === 1) {
+      // big grin — wider center bar with upturned corners
+      const grinX = mouthX - 1;
+      ctx.fillRect(grinX + 1, oy + 11 - bob, 3, 1);
+      ctx.fillRect(grinX, oy + 10 - bob, 1, 1);
+      ctx.fillRect(grinX + 4, oy + 10 - bob, 1, 1);
+    } else {
+      ctx.fillRect(mouthX, oy + 10 - bob, 2, 1);
+    }
+
+    if (p.hasGlasses) {
+      // glasses across both eyes for any face-visible direction
       ctx.fillStyle = '#1a1410';
-      ctx.fillRect(bx + 1, oy + 7 - bob, 3, 2);
-      ctx.fillRect(bx + 4, oy + 7 - bob, 3, 2);
+      ctx.fillRect(eyeAX - 1, oy + 7 - bob, 3, 2);
+      ctx.fillRect(eyeBX - 1, oy + 7 - bob, 3, 2);
+      // restore eye dots/curves on top of frames
       ctx.fillStyle = p.skin;
-      ctx.fillRect(bx + 2, oy + 8 - bob, 1, 1);
-      ctx.fillRect(bx + 5, oy + 8 - bob, 1, 1);
+      ctx.fillRect(eyeAX, eyeY, 1, 1);
+      ctx.fillRect(eyeBX, eyeY, 1, 1);
+      ctx.fillStyle = '#1a1410';
+      if (expression === 1) {
+        ctx.fillRect(eyeAX, eyeY, 2, 1);
+        ctx.fillRect(eyeBX, eyeY, 2, 1);
+      } else {
+        ctx.fillRect(eyeAX, eyeY, 1, 1);
+        ctx.fillRect(eyeBX, eyeY, 1, 1);
+      }
     }
   }
 }
@@ -480,6 +510,92 @@ function lamp() {
   return c;
 }
 
+function pingPongTable() {
+  // 4 tiles wide × 2 tall = 64×32 source px. Top-down view.
+  const W = TILE * 4, H = TILE * 2;
+  const { c, ctx } = makeCanvas(W, H);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(2, H - 3, W - 4, 3);
+  // table top (deep blue/green typical of comp tables)
+  ctx.fillStyle = '#1f6f4a';
+  ctx.fillRect(2, 4, W - 4, H - 10);
+  // table top highlight
+  ctx.fillStyle = '#2c8a5d';
+  ctx.fillRect(3, 5, W - 6, 2);
+  // white outline lines
+  ctx.fillStyle = '#f5e6c8';
+  ctx.fillRect(3, 5, W - 6, 1);
+  ctx.fillRect(3, H - 8, W - 6, 1);
+  ctx.fillRect(3, 5, 1, H - 13);
+  ctx.fillRect(W - 4, 5, 1, H - 13);
+  // center line (down the long axis)
+  ctx.fillRect(3, Math.floor(H / 2) - 3, W - 6, 1);
+  // net across the middle
+  ctx.fillStyle = '#3a2515';
+  ctx.fillRect(W / 2 - 1, 3, 2, H - 8);
+  ctx.fillStyle = '#f5e6c8';
+  for (let y = 4; y < H - 6; y += 2) ctx.fillRect(W / 2 - 1, y, 2, 1);
+  // table edge under-shadow / legs hint
+  ctx.fillStyle = '#0f3a26';
+  ctx.fillRect(2, H - 7, W - 4, 1);
+  // legs
+  ctx.fillStyle = '#1a1410';
+  ctx.fillRect(4, H - 6, 2, 5);
+  ctx.fillRect(W - 6, H - 6, 2, 5);
+  return c;
+}
+
+function arcadeMachine(highScore = 0) {
+  // 2 tiles wide × 3 tall = 32×48 source px.
+  const W = TILE * 2, H = TILE * 3;
+  const { c, ctx } = makeCanvas(W, H);
+  // cabinet body
+  ctx.fillStyle = '#3a2515';
+  ctx.fillRect(2, 0, W - 4, H);
+  ctx.fillStyle = '#5a3a26';
+  ctx.fillRect(3, 1, W - 6, H - 4);
+  // marquee
+  ctx.fillStyle = '#c75c4a';
+  ctx.fillRect(4, 2, W - 8, 4);
+  ctx.fillStyle = '#f5e6c8';
+  ctx.fillRect(5, 3, W - 10, 2);
+  // screen bezel
+  ctx.fillStyle = '#1a1410';
+  ctx.fillRect(4, 8, W - 8, 12);
+  // screen content (shifting starfield-ish)
+  ctx.fillStyle = '#5a8aa0';
+  ctx.fillRect(5, 9, W - 10, 10);
+  ctx.fillStyle = '#9bd0c4';
+  ctx.fillRect(7, 11, 1, 1);
+  ctx.fillRect(11, 13, 1, 1);
+  ctx.fillRect(9, 16, 1, 1);
+  ctx.fillRect(15, 12, 1, 1);
+  // tiny "score" text bar
+  ctx.fillStyle = '#f4c860';
+  ctx.fillRect(5, 9, W - 10, 1);
+  // control panel
+  ctx.fillStyle = '#2a2a2a';
+  ctx.fillRect(4, 22, W - 8, 6);
+  // joystick
+  ctx.fillStyle = '#c75c4a';
+  ctx.fillRect(7, 23, 2, 2);
+  ctx.fillStyle = '#1a1410';
+  ctx.fillRect(7, 25, 2, 1);
+  // buttons
+  ctx.fillStyle = '#f4c860';
+  ctx.fillRect(11, 24, 2, 2);
+  ctx.fillStyle = '#6ba368';
+  ctx.fillRect(15, 24, 2, 2);
+  // coin slot + base
+  ctx.fillStyle = '#1a1410';
+  ctx.fillRect(4, 30, W - 8, 2);
+  ctx.fillRect(2, H - 4, W - 4, 4);
+  ctx.fillStyle = '#3a2515';
+  ctx.fillRect(3, H - 3, W - 6, 2);
+  return c;
+}
+
 function rugLarge() {
   // 5x3 tile rug
   const W = TILE * 5, H = TILE * 3;
@@ -510,5 +626,6 @@ window.PixelSprites = {
   generateAgent, agentPartsFor,
   tileFloor, tileRug, tileWallTop, tileWainscot,
   deskWithMonitor, coffeeStation, plantBig, lamp, rugLarge,
+  pingPongTable, arcadeMachine,
   hashSeed, mulberry32,
 };

@@ -1,10 +1,11 @@
 // World layout — defines the office floor: dimensions, walkable grid, and
-// fixed furniture placements (desks + coffee station). Coordinates are tile units.
+// fixed furniture placements (desks, coffee, ping-pong, arcade). Coordinates
+// are tile units.
 
 (function () {
-  const W = 28;          // world width in tiles
-  const H = 16;          // world height in tiles
-  const WALL_TOP = 2;    // top 2 rows are wall
+  const W = 32;          // world width in tiles
+  const H = 20;          // world height in tiles
+  const WALL_TOP = 2;
   const FLOOR_TOP = WALL_TOP;
 
   // Desk positions (top-left tile of the desk; desk is 3 tiles wide × 2 tall visually).
@@ -23,29 +24,54 @@
   // Coffee station: 4 tiles wide on right side of the room
   const COFFEE = {
     x: 22, y: 10, w: 4, h: 2,
-    // 3 standing spots in front of the counter
     spots: [
       { x: 22, y: 13 },
       { x: 23, y: 13 },
       { x: 24, y: 13 },
+      { x: 25, y: 13 },
+    ],
+    // Casual hangout tiles agents wander to while idle
+    wander: [
+      { x: 21, y: 13 }, { x: 26, y: 13 },
+      { x: 21, y: 14 }, { x: 22, y: 14 }, { x: 23, y: 14 }, { x: 24, y: 14 }, { x: 25, y: 14 }, { x: 26, y: 14 },
+      { x: 22, y: 15 }, { x: 23, y: 15 }, { x: 24, y: 15 }, { x: 25, y: 15 },
+    ],
+  };
+
+  // Ping-pong table — table sits between two players (long axis horizontal).
+  const PINGPONG = {
+    x: 14, y: 16, w: 4, h: 2, // table footprint (blocks walking)
+    // Player spots — one on each end of the table
+    spots: [
+      { x: 13, y: 16, side: 'left'  },
+      { x: 18, y: 16, side: 'right' },
+    ],
+  };
+
+  // Arcade cabinet — 2 wide × 3 tall. Up to two players stand in front.
+  const ARCADE = {
+    x: 28, y: 15, w: 2, h: 3,
+    spots: [
+      { x: 28, y: 18 },
+      { x: 29, y: 18 },
     ],
   };
 
   // Decor (no collision impact for agents, just visuals)
   const DECOR = [
     { kind: 'plant', x: 0,  y: 13 },
-    { kind: 'plant', x: 27, y: 4  },
+    { kind: 'plant', x: 31, y: 4  },
     { kind: 'lamp',  x: 19, y: 10 },
     { kind: 'lamp',  x: 6,  y: 10 },
     { kind: 'rug',   x: 16, y: 12 },
   ];
 
-  // Build a walkability grid. Desks block their footprint; coffee counter blocks itself.
-  // Walls block top rows.
+  // Build a walkability grid. Desks block their footprint; coffee, ping-pong,
+  // and arcade block theirs. Walls block top rows.
   function buildGrid() {
     const grid = Array.from({ length: H }, () => new Array(W).fill(1));
     for (let y = 0; y < FLOOR_TOP; y++) for (let x = 0; x < W; x++) grid[y][x] = 0;
-    // desk footprint: 3 tiles wide, 2 tall (the desk surface area)
+    // desk footprint: 3 tiles wide, 2 tall
     for (const d of DESKS) {
       for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 3; dx++) {
         if (grid[d.y + dy]) grid[d.y + dy][d.x + dx] = 0;
@@ -55,9 +81,19 @@
     for (let dy = 0; dy < COFFEE.h; dy++) for (let dx = 0; dx < COFFEE.w; dx++) {
       if (grid[COFFEE.y + dy]) grid[COFFEE.y + dy][COFFEE.x + dx] = 0;
     }
-    // edge tiles walkable, but seat tiles definitely walkable
+    // ping-pong table
+    for (let dy = 0; dy < PINGPONG.h; dy++) for (let dx = 0; dx < PINGPONG.w; dx++) {
+      if (grid[PINGPONG.y + dy]) grid[PINGPONG.y + dy][PINGPONG.x + dx] = 0;
+    }
+    // arcade cabinet
+    for (let dy = 0; dy < ARCADE.h; dy++) for (let dx = 0; dx < ARCADE.w; dx++) {
+      if (grid[ARCADE.y + dy]) grid[ARCADE.y + dy][ARCADE.x + dx] = 0;
+    }
+    // Always-walkable spots even if a footprint accidentally clips them
     for (const d of DESKS) grid[d.seat.y][d.seat.x] = 1;
     for (const s of COFFEE.spots) grid[s.y][s.x] = 1;
+    for (const s of PINGPONG.spots) grid[s.y][s.x] = 1;
+    for (const s of ARCADE.spots) grid[s.y][s.x] = 1;
     return grid;
   }
 
@@ -112,5 +148,5 @@
     return null;
   }
 
-  window.World = { W, H, WALL_TOP, FLOOR_TOP, DESKS, COFFEE, DECOR, buildGrid, findPath };
+  window.World = { W, H, WALL_TOP, FLOOR_TOP, DESKS, COFFEE, PINGPONG, ARCADE, DECOR, buildGrid, findPath };
 })();

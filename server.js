@@ -12,11 +12,13 @@ const CLAUDE_SESSIONS_DIR = path.join(HOME, '.claude', 'sessions');
 const CLAUDE_PROJECTS_DIR = path.join(HOME, '.claude', 'projects');
 const CODEX_SESSIONS_DIR = path.join(HOME, '.codex', 'sessions');
 const DEFAULT_APPEARANCE_FILE = path.join(HOME, '.agent-village', 'appearance.json');
+const DEFAULT_SCORES_FILE = path.join(HOME, '.agent-village', 'scores.json');
 
 const MODE = (process.env.VILLAGE_MODE || 'local').toLowerCase();
 const VILLAGE_TOKEN = process.env.VILLAGE_TOKEN || '';
 const VILLAGE_HUB = (process.env.VILLAGE_HUB || '').replace(/\/$/, '');
 const VILLAGE_APPEARANCE_FILE = process.env.VILLAGE_APPEARANCE_FILE || DEFAULT_APPEARANCE_FILE;
+const VILLAGE_SCORES_FILE = process.env.VILLAGE_SCORES_FILE || DEFAULT_SCORES_FILE;
 const REDACT_PROMPTS = process.env.VILLAGE_REDACT_PROMPTS === '1';
 const SELF_HOSTNAME = (process.env.VILLAGE_FAKE_HOSTNAME || os.hostname()).split('.')[0];
 const SELF_USERNAME = (() => { try { return os.userInfo().username; } catch { return 'unknown'; } })();
@@ -392,6 +394,133 @@ function buildSessions() {
   return sessions;
 }
 
+// ── scoreboard persistence ──────────────────────────────────────────────────
+const SCORES_DEFAULT = () => ({
+  version: 1,
+  matchIds: [],            // capped FIFO list for dedupe
+  pingpong: { users: {}, recent: [] }, // users: { username: { wins, losses } }
+  arcade:   { users: {} },             // users: { username: { highScore, achievedAt } }
+});
+const MATCH_ID_CAP = 500;
+const PINGPONG_RECENT_CAP = 25;
+
+let scoresState = null;
+let scoresMatchIdSet = new Set();
+
+function loadScores() {
+  const raw = safeRead(VILLAGE_SCORES_FILE);
+  if (!raw) { scoresState = SCORES_DEFAULT(); scoresMatchIdSet = new Set(); return; }
+  try {
+    const parsed = JSON.parse(raw);
+    scoresState = {
+      version: 1,
+      matchIds: Array.isArray(parsed.matchIds) ? parsed.matchIds.slice(-MATCH_ID_CAP) : [],
+      pingpong: {
+        users: (parsed.pingpong && parsed.pingpong.users) || {},
+        recent: Array.isArray(parsed.pingpong && parsed.pingpong.recent)
+          ? parsed.pingpong.recent.slice(-PINGPONG_RECENT_CAP) : [],
+      },
+      arcade: { users: (parsed.arcade && parsed.arcade.users) || {} },
+    };
+    scoresMatchIdSet = new Set(scoresState.matchIds);
+  } catch {
+    scoresState = SCORES_DEFAULT();
+    scoresMatchIdSet = new Set();
+  }
+}
+
+function saveScores() {
+  try {
+    fs.mkdirSync(path.dirname(VILLAGE_SCORES_FILE), { recursive: true });
+    const tmp = `${VILLAGE_SCORES_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(scoresState, null, 2)}\n`);
+    fs.renameSync(tmp, VILLAGE_SCORES_FILE);
+  } catch (e) {
+    console.warn('agent-village: scores save failed:', e.message);
+  }
+}
+
+function rememberMatchId(id) {
+  scoresMatchIdSet.add(id);
+  scoresState.matchIds.push(id);
+  if (scoresState.matchIds.length > MATCH_ID_CAP) {
+    const trimmed = scoresState.matchIds.slice(-MATCH_ID_CAP);
+    scoresState.matchIds = trimmed;
+    scoresMatchIdSet = new Set(trimmed);
+  }
+}
+
+function applyMatch(body) {
+  if (!body || typeof body !== 'object') return { ok: false, reason: 'bad-shape' };
+  const matchId = typeof body.matchId === 'string' ? body.matchId.slice(0, 80) : null;
+  if (!matchId) return { ok: false, reason: 'missing-matchId' };
+  if (scoresMatchIdSet.has(matchId)) return { ok: true, deduped: true };
+  if (body.kind === 'pingpong') {
+    const wu = body.winner && typeof body.winner.username === 'string' ? body.winner.username.slice(0, 64) : null;
+    const lu = body.loser && typeof body.loser.username === 'string' ? body.loser.username.slice(0, 64) : null;
+    if (!wu || !lu) return { ok: false, reason: 'missing-users' };
+    const sw = Number.isFinite(body.scoreWinner) ? body.scoreWinner : 0;
+    const sl = Number.isFinite(body.scoreLoser) ? body.scoreLoser : 0;
+    const w = scoresState.pingpong.users[wu] || { wins: 0, losses: 0 };
+    w.wins += 1;
+    scoresState.pingpong.users[wu] = w;
+    const l = scoresState.pingpong.users[lu] || { wins: 0, losses: 0 };
+    l.losses += 1;
+    scoresState.pingpong.users[lu] = l;
+    scoresState.pingpong.recent.push({
+      matchId, winner: wu, loser: lu,
+      winnerName: body.winner.agentName || null,
+      loserName: body.loser.agentName || null,
+      scoreWinner: sw, scoreLoser: sl,
+      endedAt: Date.now(),
+    });
+    if (scoresState.pingpong.recent.length > PINGPONG_RECENT_CAP) {
+      scoresState.pingpong.recent = scoresState.pingpong.recent.slice(-PINGPONG_RECENT_CAP);
+    }
+    rememberMatchId(matchId);
+    saveScores();
+    return { ok: true };
+  }
+  if (body.kind === 'arcade') {
+    const u = body.player && typeof body.player.username === 'string' ? body.player.username.slice(0, 64) : null;
+    if (!u) return { ok: false, reason: 'missing-user' };
+    const score = Number.isFinite(body.score) ? Math.max(0, Math.floor(body.score)) : 0;
+    const cur = scoresState.arcade.users[u] || { highScore: 0, achievedAt: 0 };
+    if (score > cur.highScore) {
+      scoresState.arcade.users[u] = { highScore: score, achievedAt: Date.now() };
+    }
+    rememberMatchId(matchId);
+    saveScores();
+    return { ok: true };
+  }
+  return { ok: false, reason: 'unknown-kind' };
+}
+
+function computeScoreboard() {
+  if (!scoresState) loadScores();
+  const ppRows = Object.entries(scoresState.pingpong.users)
+    .map(([username, v]) => ({ username, wins: v.wins || 0, losses: v.losses || 0 }))
+    .sort((a, b) => (b.wins - a.wins) || (a.losses - b.losses) || a.username.localeCompare(b.username))
+    .slice(0, 10);
+  const arRows = Object.entries(scoresState.arcade.users)
+    .map(([username, v]) => ({ username, highScore: v.highScore || 0, achievedAt: v.achievedAt || 0 }))
+    .sort((a, b) => (b.highScore - a.highScore) || a.username.localeCompare(b.username))
+    .slice(0, 10);
+  const recent = scoresState.pingpong.recent.slice(-8).reverse();
+  return { pingpong: ppRows, arcade: arRows, pingpongRecent: recent };
+}
+
+function handleMatchPost(req, res) {
+  readJsonBody(req, 16 * 1024, (err, body) => {
+    if (err) return sendJson(res, 400, { ok: false, reason: 'bad-json' });
+    const result = applyMatch(body);
+    if (!result.ok) return sendJson(res, 400, result);
+    sendJson(res, 200, result);
+    // Push fresh scoreboard to viewers
+    broadcast();
+  });
+}
+
 function serveStatic(req, res) {
   let urlPath = decodeURIComponent(req.url.split('?')[0]);
   if (urlPath === '/') urlPath = '/index.html';
@@ -482,7 +611,8 @@ function computeLeaderboard(sessions) {
 function buildSnapshotPayload() {
   const sessions = currentSessions();
   const leaderboard = computeLeaderboard(sessions);
-  return { sessions, leaderboard };
+  const scoreboard = computeScoreboard();
+  return { sessions, leaderboard, scoreboard };
 }
 
 function wirePayload(snapshot) {
@@ -491,6 +621,7 @@ function wirePayload(snapshot) {
     hub: { hostname: SELF_HOSTNAME, username: SELF_USERNAME, mode: MODE },
     sessions: snapshot.sessions,
     leaderboard: snapshot.leaderboard,
+    scoreboard: snapshot.scoreboard,
     generatedAt: Date.now(),
   });
 }
@@ -678,6 +809,7 @@ const server = http.createServer((req, res) => {
   const spriteIdx = req.url.match(/^\/sprites\/(claude|codex)\/index\.json$/);
   if (spriteIdx) return serveSpriteIndex(req, res, spriteIdx[1]);
   if (req.url === '/api/appearance') return handleAppearanceApi(req, res);
+  if (req.method === 'POST' && req.url === '/api/match') return handleMatchPost(req, res);
   if (req.method === 'POST' && /^\/focus\/\d+$/.test(req.url)) return handleFocus(req, res);
   if (req.method === 'POST' && req.url === '/publish') return handlePublish(req, res);
   if (req.url === '/events') {
@@ -742,6 +874,8 @@ async function publishToHub() {
     clearTimeout(timer);
   }
 }
+
+loadScores();
 
 if (MODE === 'publish') {
   if (typeof fetch !== 'function') {

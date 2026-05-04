@@ -215,6 +215,8 @@
   .leaderboard {
     position: fixed; top: 56px; left: 14px;
     width: 280px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
     background: rgba(26, 20, 16, 0.88);
     backdrop-filter: blur(10px) saturate(140%);
     -webkit-backdrop-filter: blur(10px) saturate(140%);
@@ -226,6 +228,8 @@
     z-index: 9;
     box-shadow: 0 8px 24px rgba(0,0,0,0.4);
   }
+  .leaderboard::-webkit-scrollbar { width: 6px; }
+  .leaderboard::-webkit-scrollbar-thumb { background: rgba(245, 230, 200, 0.2); border-radius: 3px; }
   .lb-head {
     display: flex; align-items: center; justify-content: space-between;
     padding-bottom: 6px;
@@ -249,6 +253,9 @@
   }
   .lb-h-gold { color: var(--gold); }
   .lb-h-leaf { color: var(--leaf); }
+  .lb-h-rust { color: var(--rust); }
+  .lb-h-plum { color: var(--plum); }
+  .lb-row-recent { grid-template-columns: 1fr auto auto; gap: 6px; font-size: 10px; }
   .lb-row {
     display: grid;
     grid-template-columns: 18px 1fr auto auto;

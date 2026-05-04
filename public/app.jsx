@@ -23,6 +23,7 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [dayPhase, setDayPhase] = useState(dayPhaseForNow());
   const [leaderboard, setLeaderboard] = useState({ mostAgents: [], longestRunning: [] });
+  const [scoreboard, setScoreboard] = useState({ pingpong: [], arcade: [], pingpongRecent: [] });
   const [hub, setHub] = useState(null);
   const [, forceTick] = useState(0);
 
@@ -38,6 +39,7 @@ function App() {
         }
         window.AgentSim.reconcile(worldRef.current, payload.sessions || []);
         if (payload.leaderboard) setLeaderboard(payload.leaderboard);
+        if (payload.scoreboard) setScoreboard(payload.scoreboard);
         if (payload.hub) setHub(payload.hub);
         forceTick(x => x + 1);
       } catch (e) { console.error('parse', e); }
@@ -81,7 +83,7 @@ function App() {
         dayPhase={dayPhase}
       />
       <window.AgentUI.StatusBar world={worldRef.current} dayPhase={dayPhase} connected={connected} hub={hub} />
-      <window.AgentUI.Leaderboard leaderboard={leaderboard} hub={hub} />
+      <window.AgentUI.Leaderboard leaderboard={leaderboard} scoreboard={scoreboard} hub={hub} />
       {hover.agent && !pinned && (
         <window.AgentUI.HoverTooltip agent={hover.agent} x={hover.x} y={hover.y} />
       )}

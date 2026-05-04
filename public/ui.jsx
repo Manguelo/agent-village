@@ -22,6 +22,9 @@ const STATUS_LABEL = {
   idle: 'IDLE',
   walking: 'MOVING',
   coffee: 'COFFEE',
+  pingpong: 'PING-PONG',
+  arcade: 'ARCADE',
+  celebrating: 'DONE!',
   error: 'ERROR',
 };
 const STATUS_BG = {
@@ -29,6 +32,9 @@ const STATUS_BG = {
   idle: '#f4c860',
   walking: '#7a8cc4',
   coffee: '#c9882c',
+  pingpong: '#c75c4a',
+  arcade: '#9b6cc4',
+  celebrating: '#f4c860',
   error: '#c75c4a',
 };
 
@@ -86,6 +92,18 @@ function WorldCanvas({ world, onHover, onClick, dayPhase }) {
     const cx = window.World.COFFEE.x;
     const cy = window.World.COFFEE.y;
     ctx.drawImage(coffee, cx * PX, (cy - 0.5) * PX, coffee.width * Sp.SCALE, coffee.height * Sp.SCALE);
+
+    // Ping-pong table — drawn slightly raised so legs read below the floor line.
+    const pp = Sp.pingPongTable();
+    const ppx = window.World.PINGPONG.x;
+    const ppy = window.World.PINGPONG.y;
+    ctx.drawImage(pp, ppx * PX, (ppy - 0.2) * PX, pp.width * Sp.SCALE, pp.height * Sp.SCALE);
+
+    // Arcade cabinet — anchor bottom to its tile row.
+    const ar = Sp.arcadeMachine();
+    const arx = window.World.ARCADE.x;
+    const ary = window.World.ARCADE.y;
+    ctx.drawImage(ar, arx * PX, (ary - 0.4) * PX, ar.width * Sp.SCALE, ar.height * Sp.SCALE);
 
     for (const item of window.World.DECOR) {
       if (item.kind === 'plant') {
@@ -173,9 +191,14 @@ function WorldCanvas({ world, onHover, onClick, dayPhase }) {
         const fw = 16, fh = 24;
         const frameIdx = a.dir * 2 + (a.frame % 2);
         const sx = frameIdx * fw;
+        const sy = a.expression === 'happy' ? fh : 0;
+        // Celebration "jump" lift — pure visual offset, no sim impact
+        const lift = a.celebrate && a.celebrate.kind === 'jump'
+          ? Math.max(0, Math.sin(((Date.now() - a.celebrate.startedAt) / 180)) * 8)
+          : 0;
         const dx = camX + a.pos.x - (fw * window.PixelSprites.SCALE) / 2;
-        const dy = camY + a.pos.y - (fh * window.PixelSprites.SCALE) + (PX / 2);
-        ctx.drawImage(sheet.canvas, sx, 0, fw, fh,
+        const dy = camY + a.pos.y - (fh * window.PixelSprites.SCALE) + (PX / 2) - lift;
+        ctx.drawImage(sheet.canvas, sx, sy, fw, fh,
           Math.round(dx), Math.round(dy),
           fw * window.PixelSprites.SCALE, fh * window.PixelSprites.SCALE);
 
@@ -189,6 +212,53 @@ function WorldCanvas({ world, onHover, onClick, dayPhase }) {
         ctx.fillRect(dotX - 1, dotY + 8, 10, 1);
         ctx.fillRect(dotX - 1, dotY, 1, 8);
         ctx.fillRect(dotX + 8, dotY, 1, 8);
+      }
+
+      // Live game overlays — ping-pong ball + score, arcade running score
+      const games = world.games;
+      if (games && games.pingpong && games.pingpong.matchId) {
+        const m = games.pingpong;
+        const aA = world.agents.find(x => x.id === m.a);
+        const bA = world.agents.find(x => x.id === m.b);
+        const bothAtTable = aA && bA && aA.status === 'pingpong' && bA.status === 'pingpong';
+        if (bothAtTable) {
+          const t = (now - m.rallyStartedAt) / 600;
+          const phase = (Math.sin(t * Math.PI) + 1) / 2;
+          const left = window.World.PINGPONG.spots[0];
+          const right = window.World.PINGPONG.spots[1];
+          const xLeft = (left.x + 1) * PX;
+          const xRight = right.x * PX;
+          const ballX = xLeft + (xRight - xLeft) * phase;
+          const tableTopY = window.World.PINGPONG.y * PX;
+          const arc = Math.abs(Math.sin(t * Math.PI * 2)) * 16;
+          const ballY = tableTopY + 8 - arc;
+          ctx.fillStyle = '#1a1410';
+          ctx.fillRect(camX + ballX - 2, camY + ballY - 2, 5, 5);
+          ctx.fillStyle = '#f5e6c8';
+          ctx.fillRect(camX + ballX - 1, camY + ballY - 1, 3, 3);
+          // live score above table
+          const cx = camX + (window.World.PINGPONG.x + window.World.PINGPONG.w / 2) * PX;
+          const cy = camY + (window.World.PINGPONG.y - 0.7) * PX;
+          ctx.font = 'bold 14px ui-monospace, "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(26,20,16,0.85)';
+          ctx.fillRect(cx - 38, cy - 14, 76, 20);
+          ctx.fillStyle = '#f5e6c8';
+          ctx.fillText(`${m.scoreA} – ${m.scoreB}`, cx, cy + 1);
+        }
+      }
+      if (games && games.arcade && games.arcade.sessionId) {
+        const r = games.arcade;
+        const ax = window.World.ARCADE.x;
+        const ay = window.World.ARCADE.y;
+        const cx = camX + (ax + window.World.ARCADE.w / 2) * PX;
+        const cy = camY + (ay - 0.6) * PX;
+        ctx.font = 'bold 12px ui-monospace, "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(26,20,16,0.85)';
+        ctx.fillRect(cx - 36, cy - 12, 72, 18);
+        ctx.fillStyle = '#f4c860';
+        ctx.fillText(r.score.toLocaleString(), cx, cy + 1);
       }
 
       drawDayNight(ctx, vw, vh, dayPhase);
@@ -404,7 +474,7 @@ function StatusBar({ world, dayPhase, connected, hub }) {
   );
 }
 
-function Leaderboard({ leaderboard, hub }) {
+function Leaderboard({ leaderboard, scoreboard, hub }) {
   const [collapsed, setCollapsed] = useState(false);
   const [, force] = useState(0);
   useEffect(() => {
@@ -413,7 +483,10 @@ function Leaderboard({ leaderboard, hub }) {
   }, []);
   const most = (leaderboard && leaderboard.mostAgents) || [];
   const longest = (leaderboard && leaderboard.longestRunning) || [];
-  if (most.length === 0 && longest.length === 0) return null;
+  const ppRows = (scoreboard && scoreboard.pingpong) || [];
+  const arRows = (scoreboard && scoreboard.arcade) || [];
+  const ppRecent = (scoreboard && scoreboard.pingpongRecent) || [];
+  if (most.length === 0 && longest.length === 0 && ppRows.length === 0 && arRows.length === 0) return null;
   const meUser = hub && hub.username;
 
   if (collapsed) {
@@ -451,6 +524,43 @@ function Leaderboard({ leaderboard, hub }) {
               <span className="lb-user" title={`${row.username}@${row.hostname}`}>{row.username}</span>
               <span className="lb-hosts" title={row.cwd}>{basename(row.cwd) || row.kind}</span>
               <span className="lb-num lb-dur">{fmtAgo(row.startedAt)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {ppRows.length > 0 && (
+        <div className="lb-section">
+          <div className="lb-section-h lb-h-rust">🏓 Ping-pong wins</div>
+          {ppRows.map((row, i) => (
+            <div key={`pp-${i}`} className={`lb-row ${row.username === meUser ? 'lb-row-me' : ''}`}>
+              <span className="lb-rank">{i + 1}</span>
+              <span className="lb-user">{row.username}</span>
+              <span className="lb-hosts">{row.wins}W · {row.losses}L</span>
+              <span className="lb-num">{row.wins}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {arRows.length > 0 && (
+        <div className="lb-section">
+          <div className="lb-section-h lb-h-plum">🎮 Arcade high scores</div>
+          {arRows.map((row, i) => (
+            <div key={`ar-${i}`} className={`lb-row ${row.username === meUser ? 'lb-row-me' : ''}`}>
+              <span className="lb-rank">{i + 1}</span>
+              <span className="lb-user">{row.username}</span>
+              <span className="lb-num">{row.highScore.toLocaleString()}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {ppRecent.length > 0 && (
+        <div className="lb-section">
+          <div className="lb-section-h lb-h-leaf">Recent matches</div>
+          {ppRecent.map((m, i) => (
+            <div key={`r-${i}`} className="lb-row lb-row-recent">
+              <span className="lb-user" title={`${m.winner} beat ${m.loser}`}>{m.winner}</span>
+              <span className="lb-hosts">vs {m.loser}</span>
+              <span className="lb-num">{m.scoreWinner}–{m.scoreLoser}</span>
             </div>
           ))}
         </div>
